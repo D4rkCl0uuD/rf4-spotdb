@@ -25,7 +25,12 @@ const zustand = {
   meta: { gewaesser: [], trophaeen: [] },
   filter: { text: "", gewaesser: "", fischart: "", trophaee: "" },
   ansicht: "karten",
-  sortierung: { feld: "datum", richtung: -1 },
+  bereich: "spots", // "spots" oder "farm"
+  sortierungen: {
+    spots: { feld: "datum", richtung: -1 },
+    farm: { feld: "silber_h", richtung: -1 }, // Farm Spots: höchstes Silber/h oben
+  },
+  get sortierung() { return this.sortierungen[this.bereich]; },
   editor: null, // { id, bilder: {feld: {name, neu}}, trophaee, geaendert, aktivesBild }
 };
 
@@ -55,6 +60,58 @@ function heuteISO() {
   const d = new Date();
   const zwei = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${zwei(d.getMonth() + 1)}-${zwei(d.getDate())}`;
+}
+
+/* ---------- Farm: Silber & Dauer ---------- */
+const istFarm = () => zustand.bereich === "farm";
+const apiPfad = () => (istFarm() ? "farmspots" : "spots");
+const STUFE_TEXT = { gruen: "Bestes Drittel deiner Farm Spots", gelb: "Mittleres Drittel", rot: "Schwächstes Drittel" };
+
+function silberDE(n) {
+  return n == null ? "" : Number(n).toLocaleString("de-DE");
+}
+
+// "1:30" -> 90 Minuten; eine Zahl ohne Doppelpunkt zählt als Stunden ("2" -> 120)
+function dauerLesen(text) {
+  const t = String(text ?? "").trim();
+  let m = t.match(/^(\d{1,3}):([0-5]?\d)$/);
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  m = t.match(/^(\d{1,3})(?:[.,](\d+))?\s*h?$/i);
+  if (m) {
+    const min = Math.round(parseFloat(`${m[1]}.${m[2] || 0}`) * 60);
+    return min <= 24 * 60 ? min : null; // "90" ist eher ein Tippfehler als 90 Stunden
+  }
+  return null;
+}
+
+function dauerDE(min) {
+  if (!min) return "";
+  return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}`;
+}
+
+// "450.000", "450 000", "450000", "450k", "1,2 Mio" -> ganze Zahl
+function silberLesen(text) {
+  let t = String(text ?? "").trim().toLowerCase().replace(/\s+/g, "");
+  if (!t) return null;
+  let faktor = 1;
+  const einheit = t.match(/(k|tsd|m|mio)$/);
+  if (einheit) {
+    faktor = einheit[1].startsWith("m") ? 1e6 : 1e3;
+    t = t.slice(0, -einheit[1].length);
+    if (!/^\d+([.,]\d+)?$/.test(t)) return null;
+    return Math.round(parseFloat(t.replace(",", ".")) * faktor);
+  }
+  if (!/^\d{1,3}([.']?\d{3})*$/.test(t)) return null;
+  return Number(t.replace(/[.']/g, ""));
+}
+
+function silberH(silber, dauer) {
+  return silber != null && dauer > 0 ? Math.round((silber * 60) / dauer) : null;
+}
+
+function silberHPille(s, gross = false) {
+  if (s.silber_h == null) return "";
+  return `<span class="silber-h stufe-${esc(s.stufe || "gruen")}${gross ? " gross" : ""}" title="${esc(STUFE_TEXT[s.stufe] || "")}">${silberDE(s.silber_h)}<small>Silber/h</small></span>`;
 }
 
 function trophaeenKlasse(t) {
@@ -314,7 +371,10 @@ async function metaLaden() {
 async function spotsLaden() {
   const q = new URLSearchParams(Object.entries(zustand.filter).filter(([, v]) => v));
   try {
-    zustand.spots = await api("GET", `spots?${q}`);
+    const bereich = zustand.bereich;
+    const spots = await api("GET", `${apiPfad()}?${q}`);
+    if (bereich !== zustand.bereich) return; // inzwischen Reiter gewechselt
+    zustand.spots = spots;
   } catch (e) {
     toast(e.message, "fehler");
     zustand.spots = [];
@@ -328,6 +388,7 @@ function sortiert(spots) {
     const v = s[feld];
     if (feld === "gewicht") return parseFloat(String(v ?? "").replace(",", ".")) || -Infinity;
     if (feld === "trophaee") return v === "Seltene Trophäe" ? 2 : v === "Trophäe" ? 1 : 0;
+    if (feld === "silber_h" || feld === "silber" || feld === "dauer_min") return v ?? -Infinity;
     return (v ?? "").toString().toLowerCase();
   };
   return [...spots].sort((a, b) => {
@@ -341,14 +402,19 @@ function sortiert(spots) {
 function zeichnen() {
   const inhalt = $("#inhalt");
   const filterAktiv = Object.values(zustand.filter).some(Boolean);
-  $("#anzahl").textContent = `${zustand.spots.length} Spot${zustand.spots.length === 1 ? "" : "s"}`;
+  const wort = istFarm() ? "Farm Spot" : "Spot";
+  $("#anzahl").textContent = `${zustand.spots.length} ${wort}${zustand.spots.length === 1 ? "" : "s"}`;
+  $("#legende").hidden = !istFarm() || !zustand.spots.length;
   $("#f-reset").hidden = !filterAktiv;
 
   if (!zustand.spots.length) {
     inhalt.innerHTML = filterAktiv
       ? `<div class="leer"><div>${ICON.leer}<h2>Keine Treffer</h2><p>Für diese Filter gibt es keine Spots.</p>
            <button class="btn btn-sekundaer" data-aktion="reset">Filter zurücksetzen</button></div></div>`
-      : `<div class="leer"><div>${ICON.leer}<h2>Noch keine Spots</h2><p>Lege deinen ersten Spot an.</p>
+      : istFarm()
+        ? `<div class="leer"><div>${ICON.leer}<h2>Noch keine Farm Spots</h2><p>Trag ein, wie viel Silber du in welcher Zeit verdient hast. Die App rechnet Silber pro Stunde aus.</p>
+           <button class="btn btn-primaer" data-aktion="neu">Neuer Farm Spot</button></div></div>`
+        : `<div class="leer"><div>${ICON.leer}<h2>Noch keine Spots</h2><p>Lege deinen ersten Spot an.</p>
            <button class="btn btn-primaer" data-aktion="neu">Neuer Spot</button></div></div>`;
     return;
   }
@@ -366,7 +432,7 @@ function kartenHTML(spots) {
       .slice(0, 3)
       .map(([n, v]) => `<div><b>${n}</b>${esc(v)}</div>`).join("");
     return `
-      <article class="karte ${k ? "t-" + k : ""}" data-id="${s.id}" tabindex="0">
+      <article class="karte ${s.stufe ? "s-" + s.stufe : k ? "t-" + k : ""}" data-id="${s.id}" tabindex="0">
         <div class="karte-bild">
           ${titelbild ? `<img src="${bildURL(titelbild)}" alt="" loading="lazy">` : ICON.fisch}
           ${abzeichen(s.trophaee)}
@@ -377,6 +443,8 @@ function kartenHTML(spots) {
             <div class="karte-fisch" title="${esc(s.fischart)}">${esc(s.fischart || "Unbekannter Fisch")}</div>
             ${s.gewicht ? `<div class="karte-gewicht">${esc(s.gewicht)}</div>` : ""}
           </div>
+          ${s.silber_h != null ? `<div class="karte-farm">${silberHPille(s, true)}
+            <span class="leise">${silberDE(s.silber)} in ${dauerDE(s.dauer_min)} h</span></div>` : ""}
           <div class="karte-ort">
             <span class="tag">${ICON.ort}${esc(s.gewaesser)}</span>
             ${s.koordinaten ? `<span class="tag mono">${ICON.kreuz}${esc(s.koordinaten)}</span>` : ""}
@@ -392,6 +460,13 @@ function kartenHTML(spots) {
   }).join("")}</div>`;
 }
 
+const FARM_SPALTEN = [
+  ["silber_h", "Silber/h", ""], ["gewaesser", "Gewässer", "stark"], ["silber", "Silber", "mono"],
+  ["dauer_min", "Dauer", "mono"], ["datum", "Datum", ""], ["koordinaten", "Koord.", "mono"],
+  ["port", "Port", "mono"], ["fischart", "Fischart", "stark"], ["koeder", "Köder", ""],
+  ["montage", "Montage", ""], ["tiefe", "Tiefe", ""], ["tageszeit", "Tageszeit", "leise"],
+];
+
 const SPALTEN = [
   ["gewaesser", "Gewässer", "stark"], ["datum", "Datum", ""], ["koordinaten", "Koord.", "mono"],
   ["port", "Port", "mono"], ["fischart", "Fischart", "stark"], ["gewicht", "Gewicht", "gruen"],
@@ -401,17 +476,20 @@ const SPALTEN = [
 
 function tabelleHTML(spots) {
   const { feld, richtung } = zustand.sortierung;
-  const kopf = SPALTEN.map(([f, t]) =>
+  const spalten = istFarm() ? FARM_SPALTEN : SPALTEN;
+  const kopf = spalten.map(([f, t]) =>
     `<th data-sortieren="${f}" class="${f === feld ? "sortiert" : ""}">${t}<span class="pfeil">${f === feld && richtung > 0 ? "▲" : "▼"}</span></th>`
   ).join("");
   const zeilen = spots.map((s) => {
     const k = trophaeenKlasse(s.trophaee);
-    const zellen = SPALTEN.map(([f, , klasse]) => {
+    const zellen = spalten.map(([f, , klasse]) => {
       if (f === "trophaee") return `<td>${abzeichen(s.trophaee) || '<span class="leise">–</span>'}</td>`;
-      const wert = f === "datum" ? datumDE(s.datum) : s[f];
+      if (f === "silber_h") return `<td>${silberHPille(s)}</td>`;
+      const wert = f === "datum" ? datumDE(s.datum) : f === "silber" ? silberDE(s.silber)
+        : f === "dauer_min" ? `${dauerDE(s.dauer_min)} h` : s[f];
       return `<td class="${klasse}" title="${esc(wert)}">${esc(wert) || '<span class="leise">–</span>'}</td>`;
     }).join("");
-    return `<tr class="${k ? "t-" + k : ""}" data-id="${s.id}">${zellen}</tr>`;
+    return `<tr class="${s.stufe ? "s-" + s.stufe : k ? "t-" + k : ""}" data-id="${s.id}">${zellen}</tr>`;
   }).join("");
   return `<div class="tabelle-huelle"><table><thead><tr>${kopf}</tr></thead><tbody>${zeilen}</tbody></table></div>`;
 }
@@ -424,7 +502,7 @@ async function editorOeffnen(id = null) {
   let spot = {};
   if (id) {
     try {
-      spot = await api("GET", `spots/${id}`);
+      spot = await api("GET", `${apiPfad()}/${id}`);
     } catch (e) {
       return toast(e.message, "fehler");
     }
@@ -440,14 +518,21 @@ async function editorOeffnen(id = null) {
   for (const f of TEXT_FELDER) form.elements[f].value = spot[f] ?? "";
   fischEditor.setzen(spot.fischart || "");
   if (!id) form.elements.datum.value = heuteISO();
+  $("#abschnitt-farm").hidden = !istFarm();
+  $("#editor").classList.toggle("farm", istFarm()); // Gewicht & Trophäe nur bei Trophy Spots
+  form.elements.silber.value = spot.silber != null ? silberDE(spot.silber) : "";
+  form.elements.dauer.value = dauerDE(spot.dauer_min);
+  silberHVorschau();
   $$(".feld.fehler", form).forEach((el) => el.classList.remove("fehler"));
   segmentSetzen(zustand.editor.trophaee);
   BILD_FELDER.forEach(bildfeldZeichnen);
 
-  $("#editor-titel").textContent = id ? (spot.fischart || "Spot bearbeiten") : "Neuer Spot";
+  $("#editor-titel").textContent = id
+    ? (spot.fischart || (istFarm() ? "Farm Spot bearbeiten" : "Spot bearbeiten"))
+    : (istFarm() ? "Neuer Farm Spot" : "Neuer Spot");
   $("#editor-info").textContent = id
-    ? `Spot #${id} · erstellt ${zeitDE(spot.erstellt)}${spot.geaendert && spot.geaendert !== spot.erstellt ? " · geändert " + zeitDE(spot.geaendert) : ""}`
-    : "Pflichtfelder: Gewässer und Port";
+    ? `${istFarm() ? "Farm Spot" : "Spot"} #${id} · erstellt ${zeitDE(spot.erstellt)}${spot.geaendert && spot.geaendert !== spot.erstellt ? " · geändert " + zeitDE(spot.geaendert) : ""}`
+    : istFarm() ? "Pflichtfelder: Gewässer, Port, Silber und Dauer" : "Pflichtfelder: Gewässer und Port";
   $("#btn-loeschen").hidden = !id;
 
   $("#schleier").hidden = false;
@@ -455,6 +540,13 @@ async function editorOeffnen(id = null) {
   editor.classList.add("offen");
   editor.setAttribute("aria-hidden", "false");
   setTimeout(() => form.elements.gewaesser.focus(), 120);
+}
+
+function silberHVorschau() {
+  const el = $("#silber-h-vorschau");
+  const wert = silberH(silberLesen(form.elements.silber.value), dauerLesen(form.elements.dauer.value));
+  el.textContent = wert != null ? `${silberDE(wert)} / h` : "–";
+  el.classList.toggle("leer", wert == null);
 }
 
 function editorSchliessenSofort() {
@@ -525,6 +617,10 @@ function pruefen() {
   if (!/^\d{4}$/.test(form.elements.port.value.trim())) markieren("port", "Der Port muss genau 4 Ziffern haben.");
   if (!fischEditor.festschreiben(true)) markieren("fischart", "Bitte eine Fischart aus der Liste wählen.");
   if (form.elements.datum.value && !/^\d{4}-\d{2}-\d{2}$/.test(form.elements.datum.value)) markieren("datum", "Ungültiges Datum.");
+  if (istFarm()) {
+    if (silberLesen(form.elements.silber.value) == null) markieren("silber", "Bitte das verdiente Silber angeben, z. B. 450.000.");
+    if (!(dauerLesen(form.elements.dauer.value) > 0)) markieren("dauer", "Bitte die Dauer als Stunden:Minuten angeben, z. B. 1:30.");
+  }
   if (fehler.length) {
     toast(fehler[0], "fehler");
     $(".feld.fehler", form)?.focus();
@@ -539,14 +635,20 @@ async function speichern() {
   const daten = Object.fromEntries(TEXT_FELDER.map((f) => [f, form.elements[f].value.trim() || null]));
   daten.trophaee = ed.trophaee || null;
   for (const f of BILD_FELDER) daten[f] = ed.bilder[f].neu || ed.bilder[f].name || null;
+  if (istFarm()) {
+    daten.gewicht = null;
+    daten.trophaee = null;
+    daten.silber = silberLesen(form.elements.silber.value);
+    daten.dauer_min = dauerLesen(form.elements.dauer.value);
+  }
 
   const knopf = $("#btn-speichern");
   knopf.disabled = true;
   knopf.textContent = "Speichert …";
   try {
-    const spot = ed.id ? await api("PUT", `spots/${ed.id}`, daten) : await api("POST", "spots", daten);
+    const spot = ed.id ? await api("PUT", `${apiPfad()}/${ed.id}`, daten) : await api("POST", apiPfad(), daten);
     editorSchliessenSofort();
-    toast(ed.id ? "Spot gespeichert" : "Spot angelegt");
+    toast(`${istFarm() ? "Farm Spot" : "Spot"} ${ed.id ? "gespeichert" : "angelegt"}`);
     await metaLaden();
     await spotsLaden();
     const el = $(`[data-id="${spot.id}"]`);
@@ -563,11 +665,11 @@ async function loeschen() {
   const ed = zustand.editor;
   if (!ed?.id) return;
   const name = form.elements.fischart.value.trim() || `Spot #${ed.id}`;
-  if (!(await bestaetigen("Spot löschen?", `„${name}“ und alle zugehörigen Screenshots werden endgültig gelöscht.`, "Löschen"))) return;
+  if (!(await bestaetigen(`${istFarm() ? "Farm Spot" : "Spot"} löschen?`, `„${name}“ und alle zugehörigen Screenshots werden endgültig gelöscht.`, "Löschen"))) return;
   try {
-    await api("DELETE", `spots/${ed.id}`);
+    await api("DELETE", `${apiPfad()}/${ed.id}`);
     editorSchliessenSofort();
-    toast("Spot gelöscht");
+    toast(`${istFarm() ? "Farm Spot" : "Spot"} gelöscht`);
     await metaLaden();
     await spotsLaden();
   } catch (e) {
@@ -617,6 +719,13 @@ function ereignisseVerbinden() {
   $("#f-reset").addEventListener("click", zuruecksetzen);
 
   $$(".umschalter button").forEach((b) => b.addEventListener("click", () => ansichtSetzen(b.dataset.ansicht, true)));
+  $$(".kachel[data-bereich]").forEach((b) => b.addEventListener("click", () => bereichSetzen(b.dataset.bereich)));
+  $("#btn-start").addEventListener("click", startseiteZeigen);
+  $("#sk-zurueck").addEventListener("click", () => {
+    skillsUebersichtZeigen();
+    document.title = "RF4 Spot-Datenbank · Fähigkeiten skillen";
+  });
+  $("#marke").addEventListener("click", startseiteZeigen);
 
   // Inhalt: Karten/Zeilen anklicken, Sortieren
   $("#inhalt").addEventListener("click", (e) => {
@@ -624,7 +733,7 @@ function ereignisseVerbinden() {
     if (th) {
       const f = th.dataset.sortieren;
       const s = zustand.sortierung;
-      s.richtung = s.feld === f ? -s.richtung : (f === "datum" || f === "gewicht" || f === "trophaee" ? -1 : 1);
+      s.richtung = s.feld === f ? -s.richtung : (["datum", "gewicht", "trophaee", "silber_h", "silber", "dauer_min"].includes(f) ? -1 : 1);
       s.feld = f;
       return zeichnen();
     }
@@ -641,6 +750,12 @@ function ereignisseVerbinden() {
   // Editor
   form.addEventListener("submit", (e) => { e.preventDefault(); speichern(); });
   form.addEventListener("input", () => { if (zustand.editor) zustand.editor.geaendert = true; });
+  form.elements.silber.addEventListener("input", silberHVorschau);
+  form.elements.dauer.addEventListener("input", silberHVorschau);
+  form.elements.silber.addEventListener("blur", (e) => {
+    const n = silberLesen(e.target.value);
+    if (n != null) e.target.value = silberDE(n); // schön formatiert anzeigen
+  });
   form.elements.port.addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4); });
   $("#btn-schliessen").addEventListener("click", editorSchliessen);
   $("#btn-abbrechen").addEventListener("click", editorSchliessen);
@@ -718,9 +833,223 @@ function ereignisseVerbinden() {
       if (zustand.editor) { editorSchliessen(); return; }
     }
     if (strg && e.key.toLowerCase() === "s" && zustand.editor) { e.preventDefault(); speichern(); }
+    if (aufStartseite()) return;
+    if (imTurnier()) {
+      if (strg && e.key.toLowerCase() === "s") { e.preventDefault(); if (turnier.ansicht === "neu") turnierExport(); }
+      if (e.altKey && e.key === "Home") { e.preventDefault(); startseiteZeigen(); }
+      return;
+    }
     if (strg && e.key.toLowerCase() === "n") { e.preventDefault(); editorOeffnen(); }
     if (strg && e.key.toLowerCase() === "f") { e.preventDefault(); $("#suche").focus(); }
+    if (e.altKey && e.key === "Home" && !zustand.editor) { e.preventDefault(); startseiteZeigen(); }
   });
+}
+
+const BEREICH_TITEL = {
+  spots: { text: "Trophy Spots", klasse: "trophy",
+    icon: '<svg viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7M10 17h4"/></svg>' },
+  farm: { text: "Farm Spots", klasse: "farm",
+    icon: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M14.8 9.2c-.6-.9-1.6-1.4-2.8-1.4-1.6 0-2.8.8-2.8 2.1 0 2.9 5.8 1.4 5.8 4.3 0 1.3-1.3 2.1-3 2.1-1.3 0-2.4-.6-3-1.5M12 6v1.8M12 16.3V18"/></svg>' },
+};
+
+const aufStartseite = () => document.body.classList.contains("auf-start");
+const imTurnier = () => document.body.classList.contains("im-turnier");
+const TURNIER_ICON = '<svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9h17M3.5 14.5h17M9.5 9v11.5"/><path d="m13 17.5 1.5 1.5 3-3"/></svg>';
+
+/* ---------------- Fähigkeiten skillen ---------------- */
+const SKILLS_ICON = '<svg viewBox="0 0 24 24"><path d="M12 3.5 14.6 8.8l5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>';
+
+// Die Inhalte (Tipps, Orte, Rezepte …) kommen später in "inhalt".
+const FAEHIGKEITEN = [
+  { id: "koeder", titel: "Köderbeschaffung", akzent: "var(--gruen)",
+    text: "",
+    icon: '<svg viewBox="0 0 24 24"><path d="M15.5 3.5l5 5M18 6l-6.2 6.2"/><path d="M10.4 9.8l3.8 3.8-4.6 4.6a2.7 2.7 0 0 1-3.8 0 2.7 2.7 0 0 1 0-3.8z"/></svg>',
+    // Levelstufen: von–bis % → Köder
+    spalten: ["Köder"],
+    stufenHinweis: "Je nach Fortschritt der Fähigkeit diesen Köder herstellen.",
+    stufen: [
+      [0, 20, "Brotmasse"],
+      [20, 25, "Perlgraupen"],
+      [25, 30, "Süßteig"],
+      [30, 35, "Grießbrei"],
+      [35, 40, "Knoblauchteig"],
+      [40, 45, "Erbsenbrei"],
+      [45, 100, "Eierteig"],
+    ],
+    inhalt: "" },
+  { id: "futter", titel: "Angelfutterzubereitung", akzent: "var(--stufe-gelb)",
+    text: "",
+    icon: '<svg viewBox="0 0 24 24"><rect x="2.8" y="4" width="11" height="6.2" rx="2.2" transform="rotate(-35 8.3 7.1)"/><path d="M6.2 11.6l1.2 1.7"/><path d="M11 10.4l3.2 4.3M13.4 8.7l3.2 4.3"/><ellipse cx="15.6" cy="17.2" rx="1.6" ry="2.7" transform="rotate(-35 15.6 17.2)"/><ellipse cx="18.1" cy="15.4" rx="1.6" ry="2.7" transform="rotate(-35 18.1 15.4)"/></svg>',
+    // Levelstufen: von–bis % → Grundfutter (+ Lockstoff)
+    spalten: ["Grundfutter", "Lockstoff"],
+    stufenHinweis: "Je nach Fortschritt der Fähigkeit dieses Grundfutter herstellen, wenn angegeben mit dem passenden Lockstoff.",
+    stufen: [
+      [0, 15, "Gemahlener Biskuit", ""],
+      [15, 30, "Mischfutter", ""],
+      [30, 40, "Mischfutter", "Anisöl"],
+      [40, 50, "Mischfutter", "Fenchel"],
+      [50, 60, "Mischfutter", "Hanföl"],
+      [60, 70, "Mischfutter", "Honig"],
+      [70, 80, "Sonnenblumenkerne", ""],
+      [80, 85, "Mischfutter", "Rote Pflaume"],
+      [85, 90, "Mischfutter", "Leinsamen"],
+      [90, 95, "Mischfutter", "Lachs"],
+      [95, 100, "Mischfutter", "Bittermandel"],
+    ],
+    inhalt: "" },
+  { id: "kunstkoeder", titel: "Kunstköder-Herstellung", akzent: "var(--blau)",
+    text: "",
+    icon: '<svg viewBox="0 0 24 24"><rect x="3.5" y="8.5" width="17" height="11.5" rx="1.5"/><path d="M9 8.5V6.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M3.5 13h17M10.5 11.8v2.6h3v-2.6"/></svg>',
+    // Levelstufen: von–bis % → Kunstköder
+    spalten: ["Kunstköder"],
+    stufenHinweis: "Je nach Fortschritt der Fähigkeit diesen Kunstköder herstellen.",
+    stufen: [
+      [0, 10, "Nowogorod-Kunstköder"],
+      [10, 30, "Schaumgummifisch"],
+      [30, 40, "Wolga-Kunstköder (klein)"],
+      [40, 50, "Serdobsk-Kunstköder (klein)"],
+      [50, 55, "Serdobsk-Kunstköder (groß)"],
+      [55, 100, "Zanderkunstköder"],
+    ],
+    inhalt: "" },
+  { id: "kochen", titel: "Kochkunst", akzent: "var(--rot)",
+    text: "",
+    icon: '<svg viewBox="0 0 24 24"><path d="M5 10h14v7.5a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 5 17.5z"/><path d="M3.5 10h17M5 12.5H3M19 12.5h2M7 7.5h10M12 5v2.5"/></svg>',
+    inhalt: "" },
+];
+
+function skillStufenHTML(f) {
+  const [spalte1, spalte2] = f.spalten || ["Herstellen"];
+  const zeilen = f.stufen.map(([von, bis, haupt, zusatz]) => `
+    <tr>
+      <td class="sk-prozent">${von}–${bis} %</td>
+      <td class="sk-balken-zelle"><div class="sk-balken"><i style="left:${von}%;width:${bis - von}%"></i></div></td>
+      <td><b>${esc(haupt)}</b></td>
+      ${spalte2 ? `<td>${zusatz ? `<span class="sk-lockstoff">+ ${esc(zusatz)}</span>` : `<span class="sk-ohne">ohne ${esc(spalte2)}</span>`}</td>` : ""}
+    </tr>`).join("");
+  return `
+    <section class="sk-panel" style="--akzent:${f.akzent}">
+      <div class="abschnitt-titel">Levelstufen</div>
+      <p class="sk-hinweis">${esc(f.stufenHinweis || "")}</p>
+      <table class="sk-tabelle">
+        <thead><tr><th>Fortschritt</th><th></th><th>${esc(spalte1)}</th>${spalte2 ? `<th>${esc(spalte2)}</th>` : ""}</tr></thead>
+        <tbody>${zeilen}</tbody>
+      </table>
+    </section>`;
+}
+
+function skillsUebersichtZeigen() {
+  $("#sk-detail").hidden = true;
+  $("#sk-uebersicht").hidden = false;
+  $("#sk-kacheln").innerHTML = FAEHIGKEITEN.map((f) => `
+    <button class="kachel sk-kachel" data-skill="${f.id}" style="--akzent:${f.akzent}">
+      <div class="kachel-icon">${f.icon}</div>
+      <div class="kachel-titel">${esc(f.titel)}</div>
+      ${f.text ? `<div class="kachel-text">${esc(f.text)}</div>` : ""}
+      <div class="kachel-werte"><span>${f.stufen ? `${f.stufen.length} Levelstufen` : f.inhalt ? "Infos ansehen" : "Infos folgen"}</span></div>
+    </button>`).join("");
+  $$("#sk-kacheln .sk-kachel").forEach((b) => b.addEventListener("click", () => skillDetailZeigen(b.dataset.skill)));
+  $("#skills").scrollTop = 0;
+}
+
+function skillDetailZeigen(id) {
+  const f = FAEHIGKEITEN.find((x) => x.id === id);
+  if (!f) return;
+  $("#sk-uebersicht").hidden = true;
+  $("#sk-detail").hidden = false;
+  $("#sk-detail-kopf").innerHTML = `
+    <div class="kachel-icon" style="--akzent:${f.akzent}">${f.icon}</div>
+    <div><h1>${esc(f.titel)}</h1>${f.text ? `<p>${esc(f.text)}</p>` : ""}</div>`;
+  $("#sk-detail-inhalt").innerHTML = (f.stufen ? skillStufenHTML(f) : "") + f.inhalt
+    || '<div class="sk-platzhalter"><b>Noch keine Infos</b>Die Inhalte für diese Fähigkeit werden noch ergänzt.</div>';
+  document.title = `RF4 Spot-Datenbank · ${f.titel}`;
+  $("#skills").scrollTop = 0;
+}
+
+async function startseiteZeigen() {
+  if (zustand.editor) {
+    if (!(await aenderungenVerwerfen())) return;
+    editorSchliessenSofort();
+  }
+  document.body.classList.add("auf-start");
+  document.body.classList.remove("im-turnier", "im-skills");
+  document.title = "RF4 Spot-Datenbank";
+  await kachelnLaden();
+}
+
+// Kurze Übersicht auf den Kacheln
+async function kachelnLaden() {
+  const wert = (zahl, text, akzent = false) =>
+    `<div><b${akzent ? ' class="akzent"' : ""}>${zahl}</b><span>${text}</span></div>`;
+  try {
+    const [spots, farm] = await Promise.all([api("GET", "spots"), api("GET", "farmspots")]);
+    const trophaeen = spots.filter((s) => s.trophaee).length;
+    $("#kachel-spots").innerHTML = wert(spots.length, spots.length === 1 ? "Spot" : "Spots")
+      + wert(trophaeen, trophaeen === 1 ? "Trophäe" : "Trophäen", true);
+    const bester = farm[0]; // Server liefert schon nach Silber/h sortiert
+    $("#kachel-farm").innerHTML = wert(farm.length, farm.length === 1 ? "Farm Spot" : "Farm Spots")
+      + (bester ? wert(silberDE(bester.silber_h), `Silber/h · ${esc(bester.gewaesser)}`, true) : "");
+    const gf = zustand.meta.gewaesser_fische || {};
+    const mitDaten = Object.values(gf).filter((l) => l.length).length;
+    const { anzahl } = await api("GET", "turnier");
+    $("#kachel-skills").innerHTML = wert(FAEHIGKEITEN.length, "Fähigkeiten", true);
+    $("#kachel-turnier").innerHTML = wert(anzahl, anzahl === 1 ? "Tabelle erstellt" : "Tabellen erstellt")
+      + wert(`${mitDaten}/${Object.keys(gf).length}`, "Gewässer mit Fischdaten", true);
+  } catch (e) {
+    toast(e.message, "fehler");
+  }
+}
+
+async function bereichSetzen(bereich) {
+  if (zustand.editor) {
+    if (!(await aenderungenVerwerfen())) return;
+    editorSchliessenSofort();
+  }
+  if (bereich === "skills") {
+    document.body.classList.remove("auf-start", "im-turnier");
+    document.body.classList.add("im-skills");
+    const titel = $("#bereich-titel");
+    titel.className = "bereich-titel skills";
+    titel.innerHTML = `${SKILLS_ICON}Fähigkeiten skillen`;
+    document.title = "RF4 Spot-Datenbank · Fähigkeiten skillen";
+    skillsUebersichtZeigen();
+    return;
+  }
+  document.body.classList.remove("im-skills");
+  if (bereich === "turnier") {
+    document.body.classList.remove("auf-start");
+    document.body.classList.add("im-turnier");
+    const titel = $("#bereich-titel");
+    titel.className = "bereich-titel turnier";
+    titel.innerHTML = `${TURNIER_ICON}Turnier-Tabelle`;
+    document.title = "RF4 Spot-Datenbank · Turnier-Tabelle";
+    turnierZeigen();
+    return;
+  }
+  bereich = bereich === "farm" ? "farm" : "spots";
+  const warTurnier = document.body.classList.contains("im-turnier");
+  document.body.classList.remove("im-turnier");
+  const gewechselt = bereich !== zustand.bereich || aufStartseite() || warTurnier;
+  zustand.bereich = bereich;
+  document.body.classList.remove("auf-start");
+  const t = BEREICH_TITEL[bereich];
+  const titel = $("#bereich-titel");
+  titel.className = `bereich-titel ${t.klasse}`;
+  titel.innerHTML = `${t.icon}${t.text}`;
+  // Trophäen-Filter gibt es nur bei Trophy Spots
+  $("#f-trophaee").style.display = istFarm() ? "none" : "";
+  if (istFarm() && zustand.filter.trophaee) {
+    zustand.filter.trophaee = "";
+    $$("#f-trophaee .chip").forEach((c) => c.classList.toggle("aktiv", c.dataset.wert === ""));
+  }
+  $("#btn-neu-text").textContent = istFarm() ? "Neuer Farm Spot" : "Neuer Spot";
+  $("#btn-neu").title = `${istFarm() ? "Neuer Farm Spot" : "Neuer Spot"} (Strg+N)`;
+  document.title = `RF4 Spot-Datenbank · ${t.text}`;
+  if (gewechselt) {
+    zustand.spots = [];
+    $("#inhalt").innerHTML = "";
+    await spotsLaden();
+  }
 }
 
 function ansichtSetzen(ansicht, speichernJa = false) {
@@ -737,7 +1066,7 @@ function ansichtSetzen(ansicht, speichernJa = false) {
     const einstellungen = await api("GET", "einstellungen");
     ansichtSetzen(einstellungen.ansicht || "karten");
     await metaLaden();
-    await spotsLaden();
+    await startseiteZeigen(); // App startet immer auf der Startseite
   } catch (e) {
     toast(e.message, "fehler");
   }

@@ -43,6 +43,7 @@ GEWAESSER = [
     "Lower Tunguska River",
     "Yama River",
     "Norwegian Sea",
+    "Elk Lake",
 ]
 
 

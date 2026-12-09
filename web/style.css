@@ -413,3 +413,242 @@ td.leise { color: var(--text-3); }
 }
 .auswahl-leeren:hover { background: var(--rot); color: #fff; }
 .auswahl-leeren svg { width: 12px; height: 12px; }
+
+/* ---------- Startseite ---------- */
+.btn-start {
+  display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 12px 0 8px;
+  border: 1px solid var(--rand); border-radius: 9px; background: var(--panel); color: var(--text-2);
+  font: inherit; font-weight: 600; cursor: pointer;
+}
+.btn-start svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.btn-start:hover { color: var(--text); border-color: var(--rand-hell); }
+.bereich-titel { font-size: 17px; font-weight: 700; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+.bereich-titel svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.bereich-titel.trophy svg { color: var(--gelb); }
+.bereich-titel.farm svg { color: var(--stufe-gruen); }
+.bereich-titel.turnier svg { color: var(--blau); }
+.bereich-titel.skills svg { color: var(--lila); }
+.marke { cursor: pointer; }
+
+body.auf-start .btn-start, body.auf-start .bereich-titel, body.auf-start .suche,
+body.auf-start #btn-neu, body.auf-start .filterleiste, body.auf-start #inhalt { display: none; }
+body:not(.auf-start) #startseite { display: none; }
+body.im-turnier .suche, body.im-turnier #btn-neu, body.im-turnier .filterleiste, body.im-turnier #inhalt { display: none; }
+body:not(.im-turnier) #turnier { display: none; }
+body.im-skills .suche, body.im-skills #btn-neu, body.im-skills .filterleiste, body.im-skills #inhalt { display: none; }
+body:not(.im-skills) #skills { display: none; }
+
+.startseite { flex: 1; overflow: auto; padding: 56px 24px 40px; }
+.start-kopf { max-width: 960px; margin: 0 auto 28px; }
+.start-kopf h1 { margin: 0 0 4px; font-size: 26px; }
+.start-kopf p { margin: 0; color: var(--text-2); }
+.kacheln {
+  max-width: 960px; margin: 0 auto;
+  display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+}
+.kachel {
+  --akzent: var(--gruen);
+  position: relative; overflow: hidden; text-align: left; cursor: pointer;
+  display: flex; flex-direction: column; gap: 8px; min-height: 230px; padding: 26px;
+  background: linear-gradient(160deg, var(--panel-2), var(--panel));
+  border: 1px solid var(--rand); border-radius: 14px; color: var(--text); font: inherit;
+  transition: transform .15s, border-color .15s, box-shadow .15s;
+}
+.kachel::before {
+  content: ""; position: absolute; right: -60px; top: -60px; width: 200px; height: 200px; border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--akzent) 22%, transparent), transparent 70%);
+}
+.kachel:hover, .kachel:focus-visible {
+  transform: translateY(-4px); border-color: color-mix(in srgb, var(--akzent) 60%, transparent);
+  box-shadow: 0 14px 36px color-mix(in srgb, var(--akzent) 14%, transparent); outline: none;
+}
+.kachel-trophy { --akzent: var(--gelb); }
+.kachel-farm { --akzent: var(--stufe-gruen); }
+.kachel-icon {
+  width: 52px; height: 52px; border-radius: 12px; display: grid; place-items: center; margin-bottom: 6px;
+  background: color-mix(in srgb, var(--akzent) 15%, transparent); color: var(--akzent);
+}
+.kachel-icon svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.kachel-titel { font-size: 20px; font-weight: 700; }
+.kachel-text { color: var(--text-2); }
+.kachel-werte { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--rand); display: flex; gap: 22px; min-height: 44px; }
+.kachel-werte div { display: flex; flex-direction: column; }
+.kachel-werte b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.kachel-werte span { color: var(--text-3); font-size: 12px; }
+.kachel-trophy .kachel-werte b.akzent { color: var(--gelb); }
+.kachel-farm .kachel-werte b.akzent { color: var(--stufe-gruen); }
+.kachel-turnier { --akzent: var(--blau); }
+.kachel-turnier .kachel-werte b.akzent { color: var(--blau); }
+.kachel-skills { --akzent: var(--lila); }
+.kachel-skills .kachel-werte b.akzent { color: var(--lila); }
+
+/* ---------- Fähigkeiten skillen ---------- */
+:root { --lila: #B392F0; }
+.skills-bereich { flex: 1; overflow: auto; padding: 40px 24px 40px; }
+.sk-kachel { min-height: 190px; }
+.sk-kachel .kachel-icon, .sk-detail-kopf .kachel-icon {
+  border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--akzent) 75%, transparent);
+  background: color-mix(in srgb, var(--akzent) 10%, transparent);
+}
+.sk-kachel .kachel-werte { min-height: 0; }
+.sk-kachel .kachel-werte span { font-size: 12.5px; }
+.sk-detail { max-width: 960px; margin: 0 auto; }
+.sk-detail[hidden], .sk-uebersicht[hidden] { display: none; }
+.sk-zurueck { display: inline-flex; align-items: center; gap: 6px; margin: -8px 0 16px -8px; }
+.sk-zurueck svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sk-detail-kopf { display: flex; align-items: center; gap: 16px; margin-bottom: 22px; }
+.sk-detail-kopf .kachel-icon { margin: 0; }
+.sk-detail-kopf h1 { margin: 0; font-size: 26px; }
+.sk-detail-kopf p { margin: 2px 0 0; color: var(--text-2); }
+.sk-platzhalter {
+  padding: 36px 24px; text-align: center; color: var(--text-2);
+  border: 1px dashed var(--rand-hell); border-radius: 12px; background: var(--panel);
+}
+.sk-panel { background: var(--panel); border: 1px solid var(--rand); border-radius: 12px; padding: 20px; }
+.sk-panel .abschnitt-titel { color: var(--akzent); }
+.sk-hinweis { margin: 0 0 14px; color: var(--text-2); }
+.sk-tabelle { width: 100%; border-collapse: separate; border-spacing: 0; }
+.sk-tabelle thead th {
+  position: static; cursor: default; vertical-align: middle;
+  padding: 11px 12px; border-bottom: 0; color: var(--text-3);
+  background: color-mix(in srgb, var(--akzent) 7%, var(--panel-2));
+}
+.sk-tabelle thead th:hover { color: var(--text-3); }
+.sk-tabelle thead th:first-child { border-radius: 9px 0 0 9px; }
+.sk-tabelle thead th:last-child { border-radius: 0 9px 9px 0; }
+.sk-tabelle tbody tr:first-child td { padding-top: 14px; }
+.sk-tabelle tbody td:first-child { border-radius: 8px 0 0 8px; }
+.sk-tabelle tbody td:last-child { border-radius: 0 8px 8px 0; }
+.sk-tabelle td { padding: 11px 12px; border-bottom: 1px solid var(--rand); vertical-align: middle; }
+.sk-tabelle tr:last-child td { border-bottom: 0; }
+.sk-tabelle tbody tr:hover td { background: var(--panel-2); }
+.sk-prozent { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; width: 1%; }
+.sk-balken-zelle { width: 28%; }
+.sk-balken { position: relative; height: 8px; border-radius: 4px; background: var(--panel-2); border: 1px solid var(--rand); }
+.sk-balken i { position: absolute; top: -1px; bottom: -1px; border-radius: 4px; background: var(--akzent); }
+.sk-lockstoff { color: var(--akzent); font-weight: 600; }
+.sk-ohne { color: var(--text-3); }
+.sk-platzhalter b { display: block; color: var(--text); font-size: 16px; margin-bottom: 4px; }
+
+/* ---------- Turnier-Tabelle ---------- */
+.turnier-bereich { flex: 1; overflow: auto; padding: 22px 24px 40px; }
+.turnier-raster { max-width: 1400px; margin: 0 auto; display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 1050px) { .turnier-raster { grid-template-columns: minmax(0, 1fr); } }
+.t-panel { background: var(--panel); border: 1px solid var(--rand); border-radius: 12px; padding: 18px; }
+.t-panel + .t-panel { margin-top: 16px; }
+.t-panel .abschnitt-titel { color: var(--blau); }
+.t-abstand { margin-top: 12px; margin-bottom: 0; }
+.t-fische { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.t-fisch { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 2px 8px; border-radius: 7px; cursor: pointer; }
+.t-fisch:hover { background: var(--panel-2); }
+.t-fisch input { width: 17px; height: 17px; accent-color: var(--blau); margin: 0; }
+.t-fisch span { flex: 1; }
+.t-fisch small { color: var(--text-3); font-size: 11.5px; }
+.t-fisch .btn-icon { width: 28px; height: 28px; }
+.t-fisch .btn-icon svg { width: 15px; height: 15px; }
+.t-links { display: flex; gap: 6px; margin: 2px 0 4px -8px; }
+.t-hinweis { color: var(--text-2); font-size: 13px; padding: 12px; border: 1px dashed var(--rand-hell); border-radius: 8px; margin-top: 4px; }
+
+.t-vorschau { background: var(--panel); border: 1px solid var(--rand); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+.t-vorschau-kopf { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; padding: 18px 20px; }
+.t-titel { font-size: 22px; font-weight: 700; }
+.t-meta { color: var(--text-2); }
+.t-zahlen { display: flex; gap: 22px; }
+.t-zahlen div { display: flex; flex-direction: column; }
+.t-zahlen b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.t-zahlen span { color: var(--text-3); font-size: 12px; }
+.t-tabelle { overflow: auto; max-height: calc(100vh - 290px); min-height: 220px; border-top: 1px solid var(--rand); }
+.t-tabelle table { width: 100%; min-width: 780px; border-collapse: collapse; }
+.t-tabelle th { position: sticky; top: 0; z-index: 1; background: var(--panel-3); text-align: left; padding: 9px 12px; font-size: 12.5px; font-weight: 600; color: var(--text-2); white-space: nowrap; border-bottom: 1px solid var(--rand-hell); }
+.t-tabelle th.t-gelb { color: var(--gelb); text-align: center; }
+.t-tabelle th.t-blau { color: var(--blau); text-align: center; }
+.t-tabelle td { padding: 0 12px; height: 34px; border-bottom: 1px solid var(--rand); }
+.t-tabelle tr.t-g1 td { background: rgba(255, 255, 255, .025); }
+.t-tabelle tr.t-neu td { border-top: 1px solid var(--rand-hell); }
+.t-tabelle td.t-fischname { font-weight: 600; }
+.t-tabelle td.t-mitte { text-align: center; }
+.t-box { display: inline-block; width: 15px; height: 15px; border: 1.5px solid var(--text-3); border-radius: 3px; vertical-align: middle; }
+.t-tabelle td.t-leer { text-align: center; color: var(--text-3); height: 200px; }
+.t-fuss { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--rand); }
+.btn-turnier { background: var(--blau); color: #0B1620; }
+.btn-turnier:hover { background: #95CEFF; }
+.btn-ordner { background: var(--panel-3); border-color: var(--rand-hell); }
+.btn-ordner:hover { background: #283345; }
+
+/* ---------- Farbskala Silber/h ---------- */
+:root {
+  --stufe-gruen: #3FB950;
+  --stufe-gelb: #E3A008;
+  --stufe-rot: #E5534B;
+}
+.silber-h {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  padding: 3px 10px; border-radius: 999px; font-weight: 700; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.silber-h small { font-size: 11px; font-weight: 600; opacity: .8; }
+.silber-h.stufe-gruen { background: rgba(63, 185, 80, .16); color: var(--stufe-gruen); }
+.silber-h.stufe-gelb  { background: rgba(227, 160, 8, .16); color: var(--stufe-gelb); }
+.silber-h.stufe-rot   { background: rgba(229, 83, 75, .16); color: var(--stufe-rot); }
+.silber-h.gross { font-size: 20px; padding: 6px 14px; }
+
+.karte.s-gruen { border-color: rgba(63, 185, 80, .5); }
+.karte.s-gelb  { border-color: rgba(227, 160, 8, .45); }
+.karte.s-rot   { border-color: rgba(229, 83, 75, .45); }
+.karte-farm { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.karte-farm .leise { color: var(--text-3); font-size: 12.5px; white-space: nowrap; }
+
+tbody tr.s-gruen td:first-child { border-left-color: var(--stufe-gruen); }
+tbody tr.s-gelb td:first-child  { border-left-color: var(--stufe-gelb); }
+tbody tr.s-rot td:first-child   { border-left-color: var(--stufe-rot); }
+
+.legende { display: flex; gap: 12px; color: var(--text-3); font-size: 12px; }
+.legende span { display: inline-flex; align-items: center; gap: 5px; }
+.legende i { width: 9px; height: 9px; border-radius: 50%; }
+.legende i.stufe-gruen { background: var(--stufe-gruen); }
+.legende i.stufe-gelb { background: var(--stufe-gelb); }
+.legende i.stufe-rot { background: var(--stufe-rot); }
+
+.silber-h-vorschau {
+  height: 38px; display: flex; align-items: center; padding: 0 12px;
+  border: 1px dashed var(--rand-hell); border-radius: var(--radius-klein);
+  font-weight: 700; font-size: 15px; color: var(--stufe-gruen); font-variant-numeric: tabular-nums;
+}
+.silber-h-vorschau.leer { color: var(--text-3); font-weight: 400; }
+
+/* Farm Spots: kein Gewicht und keine Trophäe im Editor */
+.editor.farm .nur-trophy { display: none; }
+.editor.farm .fisch-feld { grid-column: 1 / -1; }
+
+/* ---------- Turnier: Reiter & erstellte Tabellen ---------- */
+.t-reiter { max-width: 1400px; margin: 0 auto 16px; display: flex; gap: 6px; flex-wrap: wrap; }
+.t-reiter button {
+  display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px;
+  border: 1px solid var(--rand); border-radius: 9px; background: var(--panel); color: var(--text-2); font-weight: 600;
+}
+.t-reiter button:hover { color: var(--text); border-color: var(--rand-hell); }
+.t-reiter button.aktiv { background: rgba(121, 192, 255, .12); border-color: rgba(121, 192, 255, .5); color: var(--blau); }
+.t-zaehler { min-width: 22px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--panel-3); color: var(--text); font-size: 12px; display: inline-grid; place-items: center; }
+.t-dateien .feld { margin-bottom: 10px; }
+.t-dateiliste { display: flex; flex-direction: column; gap: 4px; max-height: calc(100vh - 290px); overflow: auto; }
+.t-datei {
+  display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 9px 11px;
+  border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text);
+}
+.t-datei:hover { background: var(--panel-2); }
+.t-datei.aktiv { background: rgba(121, 192, 255, .1); border-color: rgba(121, 192, 255, .45); }
+.t-datei b { font-weight: 600; overflow-wrap: anywhere; }
+.t-datei small { color: var(--text-3); font-size: 12px; }
+.a-infos { display: flex; flex-wrap: wrap; gap: 6px 24px; padding: 0 20px 14px; color: var(--text-2); }
+.a-infos b { color: var(--text); font-weight: 600; }
+.a-infos:empty { display: none; }
+.t-tabelle td.a-haken-t { color: var(--gelb); font-weight: 700; text-align: center; background: rgba(252, 196, 0, .1); }
+.t-tabelle td.a-haken-s { color: var(--blau); font-weight: 700; text-align: center; background: rgba(121, 192, 255, .1); }
+.t-tabelle td.a-zahl { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.t-tabelle td.a-text { white-space: pre-wrap; }
+.t-zahlen b.gelb { color: var(--gelb); } .t-zahlen b.blau { color: var(--blau); }
+.a-filter { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; color: var(--text-2); cursor: pointer; }
+.a-filter input { width: 16px; height: 16px; accent-color: var(--blau); }
+.t-fuss .btn-gefahr { margin-right: auto; }
+.a-filter { margin-right: 0; }
+.t-fuss { flex-wrap: wrap; align-items: center; }

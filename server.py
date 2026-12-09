@@ -5,6 +5,7 @@ Es gibt keine Verbindung ins Internet: der Server ist nur auf diesem PC erreichb
 import base64
 import binascii
 import json
+import os
 import re
 import threading
 import uuid
@@ -15,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from db import SPALTEN, SpotDB
 from fischarten import FISCHARTEN
+from turnier_fische import GEWAESSER_FISCHE
 
 BILD_FELDER = ["bild_trophaee", "bild_montage", "bild_kescher"]
 BILD_NAME = re.compile(r"^[0-9a-f]{32}\.(png|jpg|jpeg|gif|bmp|webp)$")
@@ -23,6 +25,10 @@ BILD_TYPEN = {
     "image/bmp": ".bmp", "image/webp": ".webp",
 }
 TROPHAEE_WERTE = ["Trophäe", "Seltene Trophäe"]
+# Adresse in der API -> Tabelle in der Datenbank
+BEREICHE = {"spots": "spots", "farmspots": "farm_spots"}
+MAX_SILBER = 10**12
+MAX_DAUER_MIN = 24 * 60 * 7
 MAX_ANFRAGE = 150 * 1024 * 1024  # 3 Bilder als Base64 passen sicher hinein
 MAX_TEXT = 500
 MAX_NOTIZEN = 20000
@@ -33,7 +39,11 @@ STATISCH = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/logo.png": ("logo.png", "image/png"),
+    "/turnier.js": ("turnier.js", "application/javascript; charset=utf-8"),
+    "/exceljs.min.js": ("exceljs.min.js", "application/javascript; charset=utf-8"),
 }
+TURNIER_NAME = re.compile(r"[^\w\s\-.]", re.UNICODE)
+MAX_EXCEL = 50 * 1024 * 1024
 BILD_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
              ".gif": "image/gif", ".bmp": "image/bmp", ".webp": "image/webp"}
 
@@ -54,6 +64,7 @@ class SpotDienst:
         self.img_dir = data_dir / "bilder"
         self.img_dir.mkdir(parents=True, exist_ok=True)
         self.einstellungen_datei = data_dir / "einstellungen.json"
+        self.turnier_dir = data_dir / "turniere"
         self.gewaesser = gewaesser
         self.db = SpotDB(data_dir / "spots.db")
         self.lock = threading.Lock()
@@ -65,27 +76,55 @@ class SpotDienst:
             # Ältere Einträge mit anderer Schreibweise: nur zum Filtern anbieten
             alt_fische = [f for f in self.db.alle_fischarten() if f not in FISCHARTEN]
         return {"gewaesser": self.gewaesser + sorted(eigene), "trophaeen": TROPHAEE_WERTE,
-                "fischarten": FISCHARTEN, "fischarten_alt": alt_fische}
+                "fischarten": FISCHARTEN, "fischarten_alt": alt_fische,
+                "gewaesser_fische": GEWAESSER_FISCHE}
 
-    def liste(self, filter_):
+    def liste(self, filter_, tabelle="spots"):
         with self.lock:
             zeilen = self.db.suchen(filter_.get("text", "").strip(),
                                     filter_.get("gewaesser", "").strip(),
                                     filter_.get("fischart", "").strip(),
-                                    filter_.get("trophaee", "").strip())
-        return [dict(z) for z in zeilen]
+                                    filter_.get("trophaee", "").strip(),
+                                    tabelle)
+            grenzen = self._farbgrenzen() if tabelle == "farm_spots" else None
+        spots = [dict(z) for z in zeilen]
+        if grenzen:
+            for s in spots:
+                s["stufe"] = self._stufe(s["silber_h"], grenzen)
+        return spots
 
-    def holen(self, spot_id):
+    def holen(self, spot_id, tabelle="spots"):
         with self.lock:
-            spot = self.db.holen(spot_id)
+            spot = self.db.holen(spot_id, tabelle)
+            grenzen = self._farbgrenzen() if tabelle == "farm_spots" else None
         if not spot:
             raise Fehler("Spot nicht gefunden.", 404)
-        return dict(spot)
+        spot = dict(spot)
+        if grenzen:
+            spot["stufe"] = self._stufe(spot["silber_h"], grenzen)
+        return spot
+
+    # ---------- Farbskala Silber/h (relativ zu allen eigenen Farm Spots) ----------
+    def _farbgrenzen(self):
+        """Alle Silber/h-Werte, absteigend sortiert (Grundlage für die Ränge)."""
+        werte = sorted(self.db.silber_h_werte(), reverse=True)
+        return werte or None
+
+    @staticmethod
+    def _stufe(wert, werte):
+        """Bestes Drittel grün, mittleres gelb, schwächstes rot.
+        Gleiche Werte bekommen den Durchschnittsrang, damit sie gleich gefärbt sind."""
+        besser = sum(1 for w in werte if w > wert)
+        gleich = sum(1 for w in werte if w == wert)
+        anteil = (besser + (gleich - 1) / 2) / len(werte)
+        return "gruen" if anteil < 1 / 3 else "gelb" if anteil < 2 / 3 else "rot"
 
     # ---------- Schreiben ----------
-    def speichern(self, daten, spot_id=None):
-        alt = self.holen(spot_id) if spot_id else None
+    def speichern(self, daten, spot_id=None, tabelle="spots"):
+        alt = self.holen(spot_id, tabelle) if spot_id else None
         sauber = self._pruefen(daten)
+        if tabelle == "farm_spots":
+            sauber.update(self._farm_pruefen(daten))
         fisch = sauber.get("fischart")
         # Nur Fischarten aus der Liste – ein bestehender Spot darf seine alte Schreibweise behalten
         if fisch and fisch not in FISCHARTEN and not (alt and alt["fischart"] == fisch):
@@ -112,9 +151,9 @@ class SpotDienst:
 
             with self.lock:
                 if spot_id:
-                    self.db.aktualisieren(spot_id, sauber)
+                    self.db.aktualisieren(spot_id, sauber, tabelle)
                 else:
-                    spot_id = self.db.einfuegen(sauber)
+                    spot_id = self.db.einfuegen(sauber, tabelle)
         except Exception:
             for name in neu_geschrieben:  # nichts Halbes zurücklassen
                 (self.img_dir / name).unlink(missing_ok=True)
@@ -122,12 +161,12 @@ class SpotDienst:
 
         for name in zu_loeschen:
             self._bild_loeschen(name)
-        return self.holen(spot_id)
+        return self.holen(spot_id, tabelle)
 
-    def loeschen(self, spot_id):
-        spot = self.holen(spot_id)
+    def loeschen(self, spot_id, tabelle="spots"):
+        spot = self.holen(spot_id, tabelle)
         with self.lock:
-            self.db.loeschen(spot_id)
+            self.db.loeschen(spot_id, tabelle)
         for feld in BILD_FELDER:
             if spot[feld]:
                 self._bild_loeschen(spot[feld])
@@ -147,6 +186,85 @@ class SpotDienst:
         self.einstellungen_datei.write_text(json.dumps(werte, ensure_ascii=False, indent=2),
                                             encoding="utf-8")
         return werte
+
+    # ---------- Turnier-Tabellen ----------
+    def turnier_speichern(self, daten):
+        """Speichert eine in der Oberfläche erzeugte Excel-Datei in daten/turniere/ und öffnet sie."""
+        if not isinstance(daten, dict) or not isinstance(daten.get("daten"), str):
+            raise Fehler("Ungültige Anfrage.")
+        try:
+            inhalt = base64.b64decode(daten["daten"], validate=True)
+        except (binascii.Error, ValueError):
+            raise Fehler("Die Excel-Datei ist beschädigt.")
+        if not inhalt.startswith(b"PK") or len(inhalt) > MAX_EXCEL:
+            raise Fehler("Die Excel-Datei ist ungültig.")
+        name = TURNIER_NAME.sub("", str(daten.get("dateiname") or "")).strip().strip(".")
+        name = re.sub(r"\s+", " ", name)[:120] or "Turnier"
+        if name.lower().endswith(".xlsx"):
+            name = name[:-5]
+        self.turnier_dir.mkdir(parents=True, exist_ok=True)
+        ziel, nr = self.turnier_dir / f"{name}.xlsx", 2
+        while ziel.exists():  # nie eine (vielleicht gerade geöffnete) Datei überschreiben
+            ziel, nr = self.turnier_dir / f"{name}_{nr}.xlsx", nr + 1
+        ziel.write_bytes(inhalt)
+        geoeffnet = self._oeffnen(ziel) if daten.get("oeffnen", True) else False
+        return {"name": ziel.name, "pfad": str(ziel), "geoeffnet": geoeffnet}
+
+    def turnier_ordner(self):
+        self.turnier_dir.mkdir(parents=True, exist_ok=True)
+        return {"pfad": str(self.turnier_dir), "geoeffnet": self._oeffnen(self.turnier_dir)}
+
+    def turnier_liste(self):
+        """Alle erstellten Turnier-Tabellen, neueste zuerst."""
+        try:
+            dateien = [d for d in self.turnier_dir.glob("*.xlsx") if d.is_file()]
+        except OSError:
+            return []
+        dateien.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+        return [{"name": d.name, "bytes": d.stat().st_size,
+                 "geaendert": datetime.fromtimestamp(d.stat().st_mtime).strftime("%Y-%m-%d %H:%M")}
+                for d in dateien]
+
+    def _turnier_pfad(self, name):
+        name = str(name or "")
+        if not name.lower().endswith(".xlsx") or "/" in name or "\\" in name or name.startswith("."):
+            raise Fehler("Ungültiger Dateiname.")
+        pfad = self.turnier_dir / name
+        if pfad.resolve().parent != self.turnier_dir.resolve() or not pfad.is_file():
+            raise Fehler("Die Tabelle wurde nicht gefunden. Wurde sie gelöscht oder umbenannt?", 404)
+        return pfad
+
+    def turnier_datei(self, name):
+        return self._turnier_pfad(name).read_bytes()
+
+    def turnier_loeschen(self, name):
+        pfad = self._turnier_pfad(name)
+        try:
+            pfad.unlink()
+        except PermissionError:
+            raise Fehler("Die Tabelle ist noch in Excel geöffnet. Bitte Excel schließen und nochmal versuchen.", 409)
+        return {"ok": True, "name": pfad.name}
+
+    def turnier_oeffnen(self, daten):
+        pfad = self._turnier_pfad((daten or {}).get("name"))
+        return {"pfad": str(pfad), "geoeffnet": self._oeffnen(pfad)}
+
+    def turnier_anzahl(self):
+        try:
+            return len(list(self.turnier_dir.glob("*.xlsx")))
+        except OSError:
+            return 0
+
+    @staticmethod
+    def _oeffnen(pfad: Path):
+        """Öffnet Datei/Ordner mit dem Standardprogramm (nur Windows)."""
+        if not hasattr(os, "startfile"):
+            return False
+        try:
+            os.startfile(str(pfad))
+            return True
+        except OSError:
+            return False
 
     # ---------- Hilfen ----------
     def _pruefen(self, daten):
@@ -180,6 +298,16 @@ class SpotDienst:
         if sauber.get("trophaee") not in (None, *TROPHAEE_WERTE):
             raise Fehler("Ungültige Trophäen-Auswahl.")
         return sauber
+
+    @staticmethod
+    def _farm_pruefen(daten):
+        """Silber (ganze Zahl) und Dauer in Minuten prüfen."""
+        silber, dauer = daten.get("silber"), daten.get("dauer_min")
+        if isinstance(silber, bool) or not isinstance(silber, int) or not 0 <= silber <= MAX_SILBER:
+            raise Fehler("Bitte das verdiente Silber als ganze Zahl angeben.")
+        if isinstance(dauer, bool) or not isinstance(dauer, int) or not 0 < dauer <= MAX_DAUER_MIN:
+            raise Fehler("Bitte eine Dauer größer als 0:00 angeben (Stunden:Minuten).")
+        return {"silber": silber, "dauer_min": dauer}
 
     def _bild_schreiben(self, data_url):
         kopf, _, inhalt = data_url.partition(",")
@@ -243,20 +371,38 @@ def handler_fuer(dienst: SpotDienst, web_dir: Path):
                     return self._json(200, dienst.einstellungen())
                 if methode == "PUT":
                     return self._json(200, dienst.einstellungen_speichern(self._body()))
-            if teile == ["spots"]:
+            if teile == ["turnier", "export"] and methode == "POST":
+                return self._json(201, dienst.turnier_speichern(self._body()))
+            if teile == ["turnier", "ordner"] and methode == "POST":
+                return self._json(200, dienst.turnier_ordner())
+            if teile == ["turnier", "dateien"] and methode == "GET":
+                return self._json(200, dienst.turnier_liste())
+            if teile == ["turnier", "datei"] and methode == "GET":
+                name = parse_qs(pfad.query).get("name", [""])[0]
+                return self._senden(200, dienst.turnier_datei(name),
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            if teile == ["turnier", "datei"] and methode == "DELETE":
+                name = parse_qs(pfad.query).get("name", [""])[0]
+                return self._json(200, dienst.turnier_loeschen(name))
+            if teile == ["turnier", "oeffnen"] and methode == "POST":
+                return self._json(200, dienst.turnier_oeffnen(self._body()))
+            if teile == ["turnier"] and methode == "GET":
+                return self._json(200, {"anzahl": dienst.turnier_anzahl()})
+            tabelle = BEREICHE.get(teile[0]) if teile else None
+            if tabelle and len(teile) == 1:
                 if methode == "GET":
                     q = {k: v[0] for k, v in parse_qs(pfad.query).items()}
-                    return self._json(200, dienst.liste(q))
+                    return self._json(200, dienst.liste(q, tabelle))
                 if methode == "POST":
-                    return self._json(201, dienst.speichern(self._body()))
-            if len(teile) == 2 and teile[0] == "spots" and teile[1].isdigit():
+                    return self._json(201, dienst.speichern(self._body(), None, tabelle))
+            if tabelle and len(teile) == 2 and teile[1].isdigit():
                 spot_id = int(teile[1])
                 if methode == "GET":
-                    return self._json(200, dienst.holen(spot_id))
+                    return self._json(200, dienst.holen(spot_id, tabelle))
                 if methode == "PUT":
-                    return self._json(200, dienst.speichern(self._body(), spot_id))
+                    return self._json(200, dienst.speichern(self._body(), spot_id, tabelle))
                 if methode == "DELETE":
-                    dienst.loeschen(spot_id)
+                    dienst.loeschen(spot_id, tabelle)
                     return self._json(200, {"ok": True})
             raise Fehler("Unbekannte Anfrage.", 404)
 
